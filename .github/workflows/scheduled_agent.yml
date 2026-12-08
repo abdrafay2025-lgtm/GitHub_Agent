@@ -1,0 +1,73 @@
+name: Scheduled GitHub Repository Intelligence Agent
+
+on:
+  # Executes every 6 hours at minute 0 (00:00, 06:00, 12:00, 18:00 UTC)
+  # Note: GitHub Actions scheduled workflows may experience slight queue delays during high load.
+  schedule:
+    - cron: '0 */6 * * *'
+
+  # Supports manual on-demand execution with optional dry-run parameter
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run in Dry-Run mode (Skip DB writes and Email dispatch)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+concurrency:
+  group: scheduled-intelligence-agent
+  cancel-in-progress: false
+
+jobs:
+  run-intelligence-agent:
+    name: Execute Discovery, AI Analysis & Dispatch
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Create Reports Directory
+        run: |
+          mkdir -p reports
+
+      - name: Execute GitHub Intelligence Agent
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_AGENT_GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.GH_AGENT_OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ secrets.GH_AGENT_OPENAI_MODEL || 'gpt-4o-mini' }}
+          SUPABASE_URL: ${{ secrets.GH_AGENT_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.GH_AGENT_SUPABASE_KEY }}
+          RESEND_API_KEY: ${{ secrets.GH_AGENT_RESEND_API_KEY }}
+          EMAIL_FROM: ${{ secrets.GH_AGENT_EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.GH_AGENT_EMAIL_TO }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          LOG_LEVEL: 'INFO'
+          PYTHONUNBUFFERED: '1'
+        run: |
+          python -m src.main
+
+      - name: Upload Generated Intelligence Reports as Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: intelligence-reports-${{ github.run_id }}
+          path: reports/
+          retention-days: 14
+          if-no-files-found: ignore
